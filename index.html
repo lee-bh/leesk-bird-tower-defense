@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bird Tower Defense</title>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Noto+Sans+KR:wght@300;400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="src/styles/main.css">
+</head>
+<body>
+  <!-- 전역 배경 효과 -->
+  <div class="bg-glow bg-glow-1"></div>
+  <div class="bg-glow bg-glow-2"></div>
+
+  <div id="app" class="glass-container">
+    <!-- 헤더 영역 -->
+    <header class="game-header">
+      <div class="logo">
+        <span class="logo-highlight">BIRD</span> TOWER DEFENSE
+      </div>
+      <div class="stats-container">
+        <div class="stat-badge coin-badge" title="코인">
+          <span class="stat-icon">🪙</span>
+          <span id="player-coins">1,000</span>
+        </div>
+        <div class="stat-badge gem-badge" title="젬">
+          <span class="stat-icon">💎</span>
+          <span id="player-gems">100</span>
+        </div>
+        <div class="stat-badge level-badge" title="플레이어 레벨">
+          <span class="stat-icon">🏆</span>
+          <span>Lv.<span id="player-level">1</span></span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 메인 컨텐츠 영역 -->
+    <main class="game-content">
+      <!-- 1. 디펜스 탭 -->
+      <section id="tab-defense" class="tab-pane active">
+        <div class="defense-layout">
+          <div class="canvas-wrapper">
+            <canvas id="game-canvas" width="800" height="480"></canvas>
+            <div id="game-overlay" class="game-overlay-hidden">
+              <div class="overlay-content">
+                <h2 id="overlay-title">GAME OVER</h2>
+                <p id="overlay-subtitle">웨이브 5에서 성문이 파괴되었습니다.</p>
+                <button id="btn-restart" class="btn btn-primary">다시 도전</button>
+              </div>
+            </div>
+          </div>
+          <div class="defense-controls glass-panel">
+            <div class="wave-info">
+              <h3>WAVE <span id="current-wave">0</span></h3>
+              <p>남은 적: <span id="remaining-enemies">0</span> / 성문 내구도: <span id="gate-hp">20</span>/20</p>
+              <div class="progress-bar">
+                <div id="gate-hp-bar" class="progress-fill" style="width: 100%;"></div>
+              </div>
+            </div>
+            <div class="control-buttons">
+              <button id="btn-start-wave" class="btn btn-success btn-glow">웨이브 시작</button>
+              <button id="btn-speed-up" class="btn btn-secondary">속도 x1</button>
+            </div>
+            <div class="placement-selector">
+              <div class="placement-header">
+                <h4>배치할 새 선택</h4>
+                <span class="feather-label">🪶 <span id="battle-feathers">150</span></span>
+              </div>
+              <div id="defense-deck" class="deck-slots">
+                <!-- 여기에 현재 장착된 덱 슬롯들이 동적으로 생성됨 -->
+              </div>
+              <p class="helper-text">새를 클릭 → 맵의 🔵 슬롯 클릭으로 배치 | <b>덱 편집</b>은 도감 탭에서</p>
+            </div>
+            <!-- 선택된 타워 상세 정보 및 판매/업그레이드 -->
+            <div id="selected-tower-panel" class="selected-tower-panel hidden">
+              <div class="panel-header">
+                <span id="sel-tower-name">참새</span>
+                <span id="sel-tower-grade" class="grade-badge grade-normal">Normal</span>
+              </div>
+              <div class="panel-body">
+                <p>레벨: <span id="sel-tower-level">1</span></p>
+                <p>공격력: <span id="sel-tower-dmg">10</span> (+<span id="sel-tower-dmg-next">2</span>)</p>
+                <p>공격속도: <span id="sel-tower-speed">1.0</span>/s</p>
+                <button id="btn-upgrade-tower" class="btn btn-primary btn-sm">업그레이드 (<span id="upgrade-cost">50</span>🪙)</button>
+                <button id="btn-sell-tower" class="btn btn-danger btn-sm">판매 (<span id="sell-value">25</span>🪙)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 농장 탭 -->
+      <section id="tab-farm" class="tab-pane">
+        <div class="farm-container">
+          <div class="farm-header">
+            <h2>🥕 방치형 씨앗 농장</h2>
+            <p>씨앗을 심고 일정 시간이 지난 후 수확하여 풍성한 코인과 아이템을 얻으세요!</p>
+          </div>
+          <div id="farm-grid" class="farm-grid">
+            <!-- 밭 슬롯들이 여기에 동적으로 렌더링됨 -->
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 부화장 탭 -->
+      <section id="tab-hatchery" class="tab-pane">
+        <div class="hatchery-container">
+          <div class="hatchery-header">
+            <h2>🥚 알 부화소</h2>
+            <p>알을 획득하여 부화기에 넣고 강력한 아군 새를 부화시키세요!</p>
+          </div>
+          <div class="incubators-layout">
+            <div id="incubator-slots" class="incubator-slots">
+              <!-- 부화기 슬롯이 동적으로 배치됨 -->
+            </div>
+          </div>
+          <div class="egg-inventory-panel glass-panel">
+            <h3>보유 중인 알</h3>
+            <div id="egg-list" class="egg-list">
+              <!-- 보유한 알 목록 -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 도감/인벤토리 탭 -->
+      <section id="tab-inventory" class="tab-pane">
+        <div class="inventory-container">
+          <div class="inventory-header-row">
+            <h2>🦅 나의 새 군단</h2>
+            <div class="deck-setup-info">
+              <span>장착 덱 (최대 6마리):</span>
+              <div id="active-deck-preview" class="deck-preview-row"></div>
+            </div>
+          </div>
+          <div class="inventory-filters">
+            <button class="filter-btn active" data-grade="all">전체</button>
+            <button class="filter-btn" data-grade="normal">일반</button>
+            <button class="filter-btn" data-grade="advanced">고급</button>
+            <button class="filter-btn" data-grade="rare">레어</button>
+            <button class="filter-btn" data-grade="epic">영웅</button>
+            <button class="filter-btn" data-grade="legendary">전설</button>
+            <button class="filter-btn" data-grade="mythic">신화</button>
+          </div>
+          <div class="inventory-layout">
+            <div id="bird-grid" class="bird-grid">
+              <!-- 보유한 새 목록 그리드 -->
+            </div>
+            <div id="bird-detail-panel" class="bird-detail-panel glass-panel hidden">
+              <!-- 선택한 새 상세 정보 및 레벨업/진화 UI -->
+              <div class="detail-header">
+                <div id="detail-bird-svg" class="detail-bird-svg-container"></div>
+                <div class="detail-title-info">
+                  <h3 id="detail-bird-name">참새</h3>
+                  <span id="detail-bird-grade" class="grade-badge">Normal</span>
+                  <div class="detail-level">Lv.<span id="detail-bird-level">1</span> / <span id="detail-bird-max-level">10</span></div>
+                </div>
+              </div>
+              <div class="detail-body">
+                <div class="stat-row"><span>공격력 (ATK)</span><span id="detail-stat-atk">10</span></div>
+                <div class="stat-row"><span>공격 속도 (SPD)</span><span id="detail-stat-spd">1.0s</span></div>
+                <div class="stat-row"><span>공격 범위 (RNG)</span><span id="detail-stat-rng">150</span></div>
+                <div class="stat-row"><span>중복 보유량</span><span id="detail-bird-count">0</span>/2</div>
+                <div class="stat-description">
+                  <p id="detail-bird-desc">기본적인 단일 공격형 새입니다.</p>
+                </div>
+                <div class="detail-actions">
+                  <button id="btn-equip-bird" class="btn btn-success w-100 mb-2">전투 덱 장착</button>
+                  <button id="btn-level-up-bird" class="btn btn-primary w-100">레벨업 (<span id="level-up-cost">100</span>🪙)</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. 상점 탭 -->
+      <section id="tab-shop" class="tab-pane">
+        <div class="shop-container">
+          <div class="shop-section">
+            <h3>🥚 알 판매대</h3>
+            <div class="shop-grid">
+              <div class="shop-item glass-panel">
+                <div class="shop-item-icon">🥚</div>
+                <h4>일반 알</h4>
+                <p>노멀~레어 등급 획득 가능</p>
+                <button class="btn btn-primary btn-buy" data-type="egg" data-id="normal">🪙 200</button>
+              </div>
+              <div class="shop-item glass-panel">
+                <div class="shop-item-icon">🥚</div>
+                <h4>고급 알</h4>
+                <p>고급~에픽 등급 획득 가능</p>
+                <button class="btn btn-primary btn-buy" data-type="egg" data-id="advanced">🪙 400</button>
+              </div>
+              <div class="shop-item glass-panel">
+                <div class="shop-item-icon">🔵</div>
+                <h4>희귀 알</h4>
+                <p>레어~에픽 등급 획득 가능</p>
+                <button class="btn btn-primary btn-buy" data-type="egg" data-id="rare">🪙 800</button>
+              </div>
+              <div class="shop-item glass-panel">
+                <div class="shop-item-icon">🟣</div>
+                <h4>영웅 알</h4>
+                <p>레어~전설 획득 가능</p>
+                <button class="btn btn-primary btn-buy" data-type="egg" data-id="epic">💎 50</button>
+              </div>
+              <div class="shop-item glass-panel">
+                <div class="shop-item-icon">🟡</div>
+                <h4>전설 알</h4>
+                <p>에픽~신화 등급 획득 가능</p>
+                <button class="btn btn-primary btn-buy" data-type="egg" data-id="legendary">💎 200</button>
+              </div>
+              <div class="shop-item glass-panel animate-pulse">
+                <div class="shop-item-icon">🔴</div>
+                <h4>신화 알</h4>
+                <p>전설~신화 등급 확정</p>
+                <button class="btn btn-primary btn-buy" data-type="egg" data-id="mythic">💎 500</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="shop-section" style="margin-top: 2rem;">
+            <h3>🌱 씨앗 판매대</h3>
+            <div class="shop-grid">
+              <div class="shop-item glass-panel">
+                <div class="shop-item-icon">🌱</div>
+                <h4>기본 씨앗</h4>
+                <p>성장: 10초 | 보상: 🪙50</p>
+                <button class="btn btn-primary btn-buy" data-type="seed" data-id="basic">🪙 20</button>
+              </div>
+              <div class="shop-item glass-panel">
+                <div class="shop-item-icon" style="color: #00b894;">🌿</div>
+                <h4>고급 씨앗</h4>
+                <p>성장: 30초 | 보상: 🪙250 + 알 조각 확률</p>
+                <button class="btn btn-primary btn-buy" data-type="seed" data-id="advanced">🪙 100</button>
+              </div>
+              <div class="shop-item glass-panel">
+                <div class="shop-item-icon" style="color: #fdcb6e;">🌸</div>
+                <h4>프리미엄 씨앗</h4>
+                <p>성장: 2분 | 보상: 🪙800 + 💎 소량 확률</p>
+                <button class="btn btn-primary btn-buy" data-type="seed" data-id="premium">💎 10</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 하단 내비게이션 바 -->
+    <footer class="game-footer">
+      <nav class="nav-tabs">
+        <button class="nav-tab active" data-target="tab-defense">
+          <span class="tab-icon">⚔️</span>
+          <span class="tab-text">방어전</span>
+        </button>
+        <button class="nav-tab" data-target="tab-farm">
+          <span class="tab-icon">🥕</span>
+          <span class="tab-text">농장</span>
+        </button>
+        <button class="nav-tab" data-target="tab-hatchery">
+          <span class="tab-icon">🥚</span>
+          <span class="tab-text">부화장</span>
+        </button>
+        <button class="nav-tab" data-target="tab-inventory">
+          <span class="tab-icon">🦅</span>
+          <span class="tab-text">도감/강화</span>
+        </button>
+        <button class="nav-tab" data-target="tab-shop">
+          <span class="tab-icon">🛒</span>
+          <span class="tab-text">상점</span>
+        </button>
+      </nav>
+    </footer>
+
+    <!-- 치트키 개발자 모드 (디버그 패널) -->
+    <div id="debug-panel" class="debug-panel">
+      <button id="btn-debug-toggle" class="debug-toggle">⚙️</button>
+      <div class="debug-content hidden">
+        <h4>디버그 메뉴</h4>
+        <button id="cheat-coin" class="btn btn-xs btn-warning">+1,000🪙</button>
+        <button id="cheat-gem" class="btn btn-xs btn-info">+100💎</button>
+        <button id="cheat-eggs" class="btn btn-xs btn-success">+모든알</button>
+        <button id="cheat-hatch-now" class="btn btn-xs btn-warning">알 즉시 부화 ⚡</button>
+        <button id="cheat-win-wave" class="btn btn-xs btn-primary">웨이브 즉시 승리</button>
+        <button id="cheat-reset" class="btn btn-xs btn-danger">데이터 초기화</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 가차 연출 오버레이 (부화 애니메이션용) -->
+  <div id="hatch-overlay" class="hatch-overlay hidden">
+    <div class="hatch-overlay-bg"></div>
+    <div class="hatch-scene">
+      <div id="hatch-egg-container" class="hatch-egg">🥚</div>
+      <div id="hatch-result-container" class="hatch-result hidden">
+        <div id="hatch-result-card" class="result-card">
+          <div id="hatch-result-svg" class="result-svg-container"></div>
+          <h2 id="hatch-result-name">참새</h2>
+          <span id="hatch-result-grade" class="grade-badge">Normal</span>
+          <p id="hatch-result-desc">설명</p>
+          <button id="btn-hatch-close" class="btn btn-primary mt-4">확인</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 게임 스크립트 모듈들 로드 -->
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
