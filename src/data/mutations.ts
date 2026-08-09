@@ -1,4 +1,4 @@
-import type { SeedMutationDef, NaturalMutationDef } from '../types/farm';
+import type { SeedMutationDef, NaturalMutationDef, WeatherDef } from '../types/farm';
 
 export const SEED_MUTATIONS: SeedMutationDef[] = [
   { id: 'wet', name: '젖은', color: '#4fb0ff', multiplier: 2 },
@@ -26,24 +26,46 @@ export const NATURAL_MUTATION_REGISTRY: Record<string, NaturalMutationDef> = Obj
   NATURAL_MUTATIONS.map((m) => [m.id, m])
 );
 
-/** Chance any given seed acquisition rolls a seed mutation at all, and if so which one (weighted, rarer = lower weight). */
-export const SEED_MUTATION_BASE_CHANCE = 0.12;
+/** Design doc 5-2-1-2: 5% chance a seed acquires any mutation at all. Unstable is excluded from
+ * this table entirely — it's only obtainable via fertilizer (5-3), never rolled naturally. */
+export const SEED_MUTATION_BASE_CHANCE = 0.05;
 export const SEED_MUTATION_WEIGHTS: Record<string, number> = {
-  wet: 20,
-  sweet: 16,
-  aurora: 10,
+  wet: 30,
+  sweet: 22,
+  aurora: 15,
+  cursed: 12,
+  sticky: 6,
   frozen: 8,
-  cursed: 6,
-  cooked: 4,
-  charged: 1,
-  random: 8,
-  sticky: 10,
-  unstable: 6,
+  cooked: 5,
+  charged: 1.5,
+  random: 0.5,
 };
 
-/** Chance a harvest rolls a natural mutation, independent of seed mutation. */
-export const NATURAL_MUTATION_BASE_CHANCE = 0.05;
+/** Design doc 5-2-1: rolled independently at every harvest, regardless of seed mutation. */
+export const NATURAL_MUTATION_BASE_CHANCE = 0.006;
 export const NATURAL_MUTATION_WEIGHTS: Record<string, number> = {
-  golden: 4,
-  diamond: 1,
+  golden: 5, // 0.6% * 5/6 = 0.5%
+  diamond: 1, // 0.6% * 1/6 = 0.1%
 };
+
+/** Design doc 5-7-2: weather cycles every 20min, each (except 맑음) links to one seed-mutation
+ * type that can additionally bless a harvest (5-7-3), independent of the seed/natural rolls. */
+export const WEATHER_DEFS: WeatherDef[] = [
+  { id: 'clear', name: '맑음', icon: '☀️', weight: 47 },
+  { id: 'rain', name: '비', icon: '🌧️', weight: 12, linkedMutationId: 'wet' },
+  { id: 'heatwave', name: '폭염', icon: '🔥', weight: 10, linkedMutationId: 'cooked' },
+  { id: 'coldSnap', name: '한파', icon: '❄️', weight: 10, linkedMutationId: 'frozen' },
+  { id: 'thunderstorm', name: '뇌우', icon: '⛈️', weight: 8, linkedMutationId: 'charged' },
+  { id: 'fog', name: '안개', icon: '🌫️', weight: 8, linkedMutationId: 'random' },
+  { id: 'fullMoon', name: '보름달', icon: '🌕', weight: 3, linkedMutationId: 'cursed' },
+  { id: 'rainbow', name: '무지개', icon: '🌈', weight: 1.5, linkedMutationId: 'sweet' },
+  { id: 'aurora', name: '오로라', icon: '🌌', weight: 0.5, linkedMutationId: 'aurora', doublesNaturalOdds: true },
+];
+
+export const WEATHER_REGISTRY: Record<string, WeatherDef> = Object.fromEntries(WEATHER_DEFS.map((w) => [w.id, w]));
+
+export const WEATHER_CYCLE_MS = 20 * 60 * 1000;
+
+/** Design doc 5-7-3's only concrete number ("비 날씨일 때 10% 확률로 젖은이 붙는다") — applied
+ * uniformly to every non-clear weather's linked-mutation roll. */
+export const WEATHER_MUTATION_APPLY_CHANCE = 0.1;

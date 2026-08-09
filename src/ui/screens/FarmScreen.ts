@@ -1,13 +1,15 @@
 import { gameStore } from '../../state/gameStore';
 import { subscribeSelector } from '../../state/store';
 import { metaRng } from '../../state/metaRng';
-import { isPlotReady, plotGrowthProgress, plantSeed, harvestPlot, enhanceUnstableCropStack } from '../../systems/farm/growth';
+import { isPlotReady, plotGrowthProgress, plantSeed, harvestPlot, enhanceUnstableCropStack, sellCropStack } from '../../systems/farm/growth';
 import { applyFertilizerToSeedStack } from '../../systems/crafting/fertilizer';
 import { incrementDailyProgress } from '../../systems/dailies/dailyQuests';
+import { ensureWeatherFreshNow } from '../../systems/farm/weather';
 import { CROP_REGISTRY } from '../../data/seeds';
-import { SEED_MUTATION_REGISTRY } from '../../data/mutations';
+import { SEED_MUTATION_REGISTRY, WEATHER_REGISTRY } from '../../data/mutations';
 import { FERTILIZER_REGISTRY } from '../../data/fertilizers';
-import { delegate } from '../dom';
+import { UNSTABLE_DESTROY_CHANCE } from '../../data/balance';
+import { delegate, fmt } from '../dom';
 import type { MutationInstance } from '../../types/farm';
 
 let selectedSeedStackId: string | null = null;
@@ -21,6 +23,10 @@ function mutationBadge(mutation: MutationInstance | undefined): string {
     const def = SEED_MUTATION_REGISTRY[mutation.seedMutationId];
     parts.push(`<span class="mutation-tag" style="background:${def?.color ?? '#888'}">${def?.name ?? mutation.seedMutationId}</span>`);
   }
+  if (mutation.weatherMutationId) {
+    const def = SEED_MUTATION_REGISTRY[mutation.weatherMutationId];
+    parts.push(`<span class="mutation-tag" style="background:${def?.color ?? '#888'}">🌦️${def?.name ?? mutation.weatherMutationId}</span>`);
+  }
   if (mutation.naturalMutationId) {
     parts.push(`<span class="mutation-tag" style="background:#f4c94f">${mutation.naturalMutationId === 'golden' ? '황금' : '다이아몬드'}</span>`);
   }
@@ -31,6 +37,9 @@ export function mountFarmScreen(container: HTMLElement) {
   const render = () => {
     const save = gameStore.getState();
     const now = Date.now();
+    ensureWeatherFreshNow(save, now, metaRng);
+    const weatherDef = WEATHER_REGISTRY[save.farm.weather.current];
+    const minutesLeft = Math.max(0, Math.ceil((save.farm.weather.changesAt - now) / 60000));
 
     const plotsHtml = save.farm.plots
       .map((plot) => {
@@ -48,22 +57,28 @@ export function mountFarmScreen(container: HTMLElement) {
       .join('');
 
     const seedInvHtml = save.farm.seedInventory
-      .map(
-        (s) => `<div class="pick-chip ${selectedSeedStackId === s.id ? 'selected' : ''}" data-action="pickSeed" data-id="${s.id}">
-          ${CROP_REGISTRY[s.cropDefId]?.icon ?? '🌱'} ${CROP_REGISTRY[s.cropDefId]?.name} x${s.count} ${mutationBadge(s.seedMutation)}
-        </div>`
-      )
+      .map((s) => {
+        const crop = CROP_REGISTRY[s.cropDefId];
+        const singleUseTag = crop?.harvestType === 'single' ? '<span class="tag">1회용</span>' : '';
+        return `<div class="pick-chip ${selectedSeedStackId === s.id ? 'selected' : ''}" data-action="pickSeed" data-id="${s.id}">
+          ${crop?.icon ?? '🌱'} ${crop?.name} x${s.count} ${singleUseTag} ${mutationBadge(s.seedMutation)}
+        </div>`;
+      })
       .join('') || '<span class="tag">보유한 씨앗이 없습니다</span>';
 
     const cropInvHtml = save.farm.cropInventory
       .map((c) => {
         const def = CROP_REGISTRY[c.cropDefId];
         const isUnstable = c.mutation?.seedMutationId === 'unstable';
-        return `<div class="card" style="min-width:140px;">
+        const sellValue = Math.round(c.baseSellValue * c.valueMultiplier);
+        return `<div class="card" style="min-width:150px;">
           <div>${def?.icon} ${def?.name} x${c.count}</div>
           <div>${mutationBadge(c.mutation)}</div>
-          <div class="tag">가치 배율 x${c.valueMultiplier.toFixed(1)}</div>
-          ${isUnstable ? `<button data-action="enhance" data-id="${c.id}">⚡ 강화 시도 (3% 파괴)</button>` : ''}
+          <div class="tag">가치 배율 x${c.valueMultiplier.toFixed(1)} · 개당 🪶${fmt(sellValue)}</div>
+          <div class="inventory-row" style="margin-top:4px;">
+            <button data-action="sell" data-id="${c.id}">🪶 판매</button>
+            ${isUnstable ? `<button data-action="enhance" data-id="${c.id}">⚡ 강화 시도 (${Math.round(UNSTABLE_DESTROY_CHANCE * 100)}% 파괴)</button>` : ''}
+          </div>
         </div>`;
       })
       .join('') || '<span class="tag">수확한 작물이 없습니다</span>';
@@ -79,7 +94,11 @@ export function mountFarmScreen(container: HTMLElement) {
 
     container.innerHTML = `
       <h2>농장</h2>
-      <p class="tag">씨앗을 선택한 뒤 빈 밭을 클릭해 심으세요. 다 자란 밭을 클릭하면 수확합니다.</p>
+      <div class="card" style="max-width:280px;">
+        <div>${weatherDef?.icon ?? '☀️'} 현재 날씨: <b>${weatherDef?.name ?? '맑음'}</b></div>
+        <div class="tag">${minutesLeft}분 후 날씨가 바뀝니다${weatherDef?.linkedMutationId ? ` · 수확 시 ${SEED_MUTATION_REGISTRY[weatherDef.linkedMutationId]?.name} 돌연변이 확률 상승` : ''}</div>
+      </div>
+      <p class="tag" style="margin-top:8px;">씨앗을 선택한 뒤 빈 밭을 클릭해 심으세요. 다 자란 밭을 클릭하면 수확합니다.</p>
       <div class="farm-plot-grid">${plotsHtml}</div>
 
       <h3 style="margin-top:16px;">보유 씨앗</h3>
@@ -156,6 +175,15 @@ export function mountFarmScreen(container: HTMLElement) {
               ? '<p class="tag">✨ 강화 성공! 배율이 상승했습니다.</p>'
               : '';
       }
+    },
+    sell: (el) => {
+      const id = el.dataset.id!;
+      let gained = 0;
+      gameStore.mutate((s) => {
+        gained = sellCropStack(s, id, 1);
+      });
+      const toast = container.querySelector('#farm-toast');
+      if (toast) toast.innerHTML = gained > 0 ? `<p class="tag">🪶 ${fmt(gained)} 획득!</p>` : '';
     },
   });
 }

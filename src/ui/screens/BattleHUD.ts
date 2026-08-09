@@ -3,40 +3,46 @@ import { runState, startBattle, resetRun, setSpeedMultiplier } from '../../state
 import { gameStore } from '../../state/gameStore';
 import { BIRD_REGISTRY } from '../../data/birds';
 import { GRADES, GRADE_COLOR } from '../../types/common';
-import { deployCost, deployBird, upgradeBird, upgradeCost } from '../../systems/combat/economy';
+import { deployCost, deployBird, upgradeBird, upgradeCost, computeBirdStatsAtLevel, canPlaceAt, isMaxLevel } from '../../systems/combat/economy';
 import { forceSkipWave } from '../../systems/combat/waveManager';
 import { initRenderer, renderBattle, resizeCanvas, setRenderPath, worldToScreen, screenToWorld } from '../../render/canvasRenderer';
 import { setRenderFn, startLoop, stopLoop, invalidatePathCache } from '../../systems/combat/gameLoop';
-import { precomputePath } from '../../systems/combat/pathing';
+import { precomputePath, type PrecomputedPath } from '../../systems/combat/pathing';
 import { fmt, delegate } from '../dom';
 import { navigate, onNavigate } from '../router';
-import { PLACEMENT_SLOTS_PER_LEVEL } from '../../data/balance';
 import { STAGES } from '../../data/stages';
 import { incrementDailyProgress } from '../../systems/dailies/dailyQuests';
 
 let selectedDefId: string | null = null;
 let resultHandled = false;
 let container: HTMLElement | null = null;
+let battlePath: PrecomputedPath | null = null;
+let lastUpgradeHtml = '';
+
+const PLACEMENT_REJECT_MESSAGE: Record<string, string> = {
+  path: '경로와 너무 가까워요',
+  overlap: '다른 새와 너무 가까워요',
+  cap: '배치 가능한 새 마리 수를 초과했어요',
+  cost: '코인이 부족해요',
+};
 
 export function beginBattleForStage(stage: StageDefinition) {
   startBattle(stage);
   selectedDefId = null;
   resultHandled = false;
   invalidatePathCache();
-  setRenderPath(precomputePath(stage.path));
+  battlePath = precomputePath(stage.path);
+  setRenderPath(battlePath);
   startLoop();
-}
-
-function unlockedSlotCount(stage: StageDefinition): number {
-  const bonus = gameStore.getState().player.placementSlotBonus;
-  return Math.min(stage.placementSlots.length, stage.baseSlotUnlockCount + bonus * PLACEMENT_SLOTS_PER_LEVEL);
 }
 
 export function mountBattleHUD(root: HTMLElement) {
   container = root;
+  lastUpgradeHtml = '';
   root.innerHTML = `
     <div id="battle-canvas-wrap">
       <canvas id="battle-canvas"></canvas>
+      <div id="placement-preview"></div>
       <div class="hud-top">
         <div class="castle-hp-panel">
           <div>🏰 성 체력: <span id="hud-castle-hp">-</span></div>
@@ -45,12 +51,13 @@ export function mountBattleHUD(root: HTMLElement) {
         <div class="wave-panel">
           <div>웨이브 <span id="hud-wave">-</span></div>
           <div>🪙 코인 <span id="hud-coins">-</span></div>
+          <div>🐦 배치 <span id="hud-deployed-count">-</span></div>
         </div>
       </div>
-      <div id="hud-slots"></div>
+      <div class="toast-stack" id="hud-toast-stack"></div>
+      <div class="upgrade-row" id="upgrade-tray"></div>
       <div class="hud-bottom">
         <div class="deploy-tray" id="deploy-tray"></div>
-        <div class="deploy-tray" id="upgrade-tray"></div>
         <div class="battle-controls">
           <button data-action="skip">웨이브 스킵</button>
           <button data-action="speed">배속: <span id="hud-speed">1x</span></button>
@@ -62,6 +69,7 @@ export function mountBattleHUD(root: HTMLElement) {
   `;
 
   const canvasEl = root.querySelector<HTMLCanvasElement>('#battle-canvas')!;
+  const previewEl = root.querySelector<HTMLElement>('#placement-preview')!;
   initRenderer(canvasEl);
   onNavigate((screen) => {
     if (screen === 'battle') resizeCanvas();
@@ -69,20 +77,36 @@ export function mountBattleHUD(root: HTMLElement) {
   setRenderFn(() => {
     renderBattle();
     updateFrameHud();
-    updatePlacementOverlay();
+  });
+
+  canvasEl.addEventListener('mousemove', (ev) => {
+    if (!selectedDefId || !runState.stageDef || !battlePath) {
+      previewEl.style.display = 'none';
+      return;
+    }
+    const rect = canvasEl.getBoundingClientRect();
+    const world = screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
+    const rejection = canPlaceAt(runState, battlePath, world);
+    const p = worldToScreen(world.x, world.y);
+    previewEl.style.display = 'block';
+    previewEl.style.left = `${p.x}px`;
+    previewEl.style.top = `${p.y}px`;
+    previewEl.className = rejection === null ? 'valid' : 'invalid';
+  });
+  canvasEl.addEventListener('mouseleave', () => {
+    previewEl.style.display = 'none';
   });
 
   canvasEl.addEventListener('click', (ev) => {
-    if (!selectedDefId || !runState.stageDef) return;
+    if (!selectedDefId || !runState.stageDef || !battlePath) return;
     const rect = canvasEl.getBoundingClientRect();
     const world = screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
-    const slot = findNearestFreeSlot(runState.stageDef, world.x, world.y);
-    if (slot) tryDeploy(slot.id, slot.position);
+    tryDeploy(world);
   });
 
-  // Bound once here (not inside renderDeployTray/updatePlacementOverlay, which re-run on every
-  // store change / animation frame) — event delegation only needs a stable ancestor, and
-  // re-binding on every re-render was stacking duplicate listeners on the same nodes.
+  // Bound once here (not inside renderDeployTray, which re-runs on every store change) — event
+  // delegation only needs a stable ancestor, and re-binding on every re-render was stacking
+  // duplicate listeners on the same nodes.
   delegate(root, 'click', {
     skip: () => forceSkipWave(runState),
     speed: () => setSpeedMultiplier(runState.speedMultiplier === 1 ? 2 : 1),
@@ -93,7 +117,9 @@ export function mountBattleHUD(root: HTMLElement) {
     },
     upgrade: (el) => {
       const id = el.dataset.id!;
-      upgradeBird(runState, id);
+      const bird = runState.birds.find((b) => b.instanceId === id);
+      const def = bird ? BIRD_REGISTRY[bird.defId] : undefined;
+      if (def) upgradeBird(runState, def, id);
     },
     playAgain: () => {
       if (runState.stageDef) beginBattleForStage(runState.stageDef);
@@ -110,38 +136,36 @@ export function mountBattleHUD(root: HTMLElement) {
       selectedDefId = selectedDefId === id ? null : id;
       renderDeployTray();
     },
-    deploySlot: (el) => {
-      const id = el.dataset.id!;
-      const x = Number(el.dataset.x);
-      const y = Number(el.dataset.y);
-      tryDeploy(id, { x, y });
-    },
   });
 
   renderDeployTray();
   gameStore.subscribe(() => renderDeployTray());
 }
 
-function findNearestFreeSlot(stage: StageDefinition, x: number, y: number) {
-  const unlocked = stage.placementSlots.slice(0, unlockedSlotCount(stage));
-  let best: (typeof unlocked)[number] | null = null;
-  let bestDist = 40; // click tolerance in world units
-  for (const slot of unlocked) {
-    if (runState.birds.some((b) => b.slotId === slot.id)) continue;
-    const d = Math.hypot(slot.position.x - x, slot.position.y - y);
-    if (d < bestDist) {
-      bestDist = d;
-      best = slot;
-    }
-  }
-  return best;
+function showToast(message: string) {
+  const stack = container?.querySelector('#hud-toast-stack');
+  if (!stack) return;
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = message;
+  stack.appendChild(el);
+  window.setTimeout(() => el.remove(), 1600);
 }
 
-function tryDeploy(slotId: string, position: { x: number; y: number }) {
-  if (!selectedDefId) return;
+function tryDeploy(position: { x: number; y: number }) {
+  if (!selectedDefId || !battlePath) return;
   const def = BIRD_REGISTRY[selectedDefId];
   if (!def) return;
-  deployBird(runState, def, slotId, position);
+  if (runState.coins < deployCost(def)) {
+    showToast(PLACEMENT_REJECT_MESSAGE.cost);
+    return;
+  }
+  const rejection = canPlaceAt(runState, battlePath, position);
+  if (rejection !== null) {
+    showToast(PLACEMENT_REJECT_MESSAGE[rejection]);
+    return;
+  }
+  deployBird(runState, def, battlePath, position);
 }
 
 function renderDeployTray() {
@@ -166,25 +190,6 @@ function renderDeployTray() {
     .join('');
 }
 
-function updatePlacementOverlay() {
-  if (!container || !runState.stageDef) return;
-  const layer = container.querySelector<HTMLElement>('#hud-slots');
-  if (!layer) return;
-  if (!selectedDefId) {
-    if (layer.childElementCount) layer.innerHTML = '';
-    return;
-  }
-  const stage = runState.stageDef;
-  const unlocked = stage.placementSlots.slice(0, unlockedSlotCount(stage));
-  const free = unlocked.filter((s) => !runState.birds.some((b) => b.slotId === s.id));
-  layer.innerHTML = free
-    .map((slot) => {
-      const p = worldToScreen(slot.position.x, slot.position.y);
-      return `<div class="placement-slot" data-action="deploySlot" data-id="${slot.id}" data-x="${slot.position.x}" data-y="${slot.position.y}" style="left:${p.x}px; top:${p.y}px;"></div>`;
-    })
-    .join('');
-}
-
 function updateFrameHud() {
   if (!container) return;
   const hpEl = container.querySelector('#hud-castle-hp');
@@ -192,14 +197,22 @@ function updateFrameHud() {
   const waveEl = container.querySelector('#hud-wave');
   const coinsEl = container.querySelector('#hud-coins');
   const speedEl = container.querySelector('#hud-speed');
+  const deployedEl = container.querySelector('#hud-deployed-count');
   if (hpEl) hpEl.textContent = `${fmt(runState.castle.hp)}/${fmt(runState.castle.maxHp)}`;
   if (hpBar) hpBar.style.width = `${runState.castle.maxHp ? (100 * runState.castle.hp) / runState.castle.maxHp : 0}%`;
   if (waveEl && runState.stageDef) waveEl.textContent = `${(runState.waveRuntime?.index ?? runState.stageDef.waves.length - 1) + 1}/${runState.stageDef.waves.length}`;
+  if (deployedEl) deployedEl.textContent = `${runState.birds.length}/${runState.maxDeployed}`;
   if (coinsEl) coinsEl.textContent = fmt(runState.coins);
   if (speedEl) speedEl.textContent = `${runState.speedMultiplier}x`;
 
   const upgradeTray = container.querySelector('#upgrade-tray');
-  if (upgradeTray) upgradeTray.innerHTML = renderUpgradeButtonsHtml();
+  if (upgradeTray) {
+    const html = renderUpgradeButtonsHtml();
+    if (html !== lastUpgradeHtml) {
+      lastUpgradeHtml = html;
+      upgradeTray.innerHTML = html;
+    }
+  }
 
   if ((runState.status === 'won' || runState.status === 'lost') && !resultHandled) {
     resultHandled = true;
@@ -243,11 +256,56 @@ function handleBattleResult() {
   `;
 }
 
+function formatStatNum(n: number): string {
+  return `${Math.round(n * 10) / 10}`;
+}
+
+function formatAttackInterval(atkSpeedPerSec: number): string {
+  if (atkSpeedPerSec <= 0) return '-';
+  return `${(1 / atkSpeedPerSec).toFixed(2)}초`;
+}
+
 export function renderUpgradeButtonsHtml(): string {
   return runState.birds
     .map((b) => {
       const def = BIRD_REGISTRY[b.defId];
-      return `<button data-action="upgrade" data-id="${b.instanceId}">${def?.icon} Lv${b.level}→${b.level + 1} (${upgradeCost(b.level)}코인)</button>`;
+      if (!def) return '';
+
+      if (isMaxLevel(def, b.level)) {
+        return `<div class="card upgrade-card">
+          <div><b>${def.icon} ${def.name}</b> Lv${b.level} (최대)</div>
+          <div class="tag">최대 레벨에 도달했습니다</div>
+        </div>`;
+      }
+
+      const cur = computeBirdStatsAtLevel(def, b.level);
+      const next = computeBirdStatsAtLevel(def, b.level + 1);
+      const cost = upgradeCost(def, b.level) ?? 0;
+      const affordable = runState.coins >= cost;
+
+      const statLines: string[] = [];
+      if (cur.damageRange && next.damageRange) {
+        statLines.push(
+          `피해량 ${formatStatNum(cur.damageRange.min)}~${formatStatNum(cur.damageRange.max)} → ${formatStatNum(next.damageRange.min)}~${formatStatNum(next.damageRange.max)}`
+        );
+      } else if (cur.atk !== next.atk) {
+        statLines.push(`공격력 ${formatStatNum(cur.atk)} → ${formatStatNum(next.atk)}`);
+      }
+      if (cur.atkSpeedPerSec > 0 && cur.atkSpeedPerSec !== next.atkSpeedPerSec) {
+        statLines.push(`공격속도 ${formatAttackInterval(cur.atkSpeedPerSec)} → ${formatAttackInterval(next.atkSpeedPerSec)}`);
+      }
+      if (cur.range > 0 && cur.range !== next.range) {
+        statLines.push(`사거리 ${formatStatNum(cur.range)} → ${formatStatNum(next.range)}`);
+      }
+      if (statLines.length === 0) statLines.push('전투 능력치 변화 없음 (경제/지원형 새)');
+
+      return `<div class="card upgrade-card">
+        <div><b>${def.icon} ${def.name}</b> Lv${b.level} → Lv${b.level + 1}</div>
+        ${statLines.map((s) => `<div class="tag">${s}</div>`).join('')}
+        <button style="width:100%;margin-top:4px;" data-action="upgrade" data-id="${b.instanceId}" ${affordable ? '' : 'disabled'}>
+          🪙${cost} 업그레이드
+        </button>
+      </div>`;
     })
     .join('');
 }

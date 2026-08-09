@@ -22,7 +22,7 @@ export function buyShopSlot(save: SaveGameV1, slotId: string, rng: RNG): Purchas
   slot.purchased = true;
 
   if (slot.kind === 'egg') {
-    const { defId, grade } = openEgg(save, slot.grade, rng);
+    const { defId, grade } = openEgg(slot.grade, rng);
     grantBird(save, defId);
     return { ok: true, kind: 'egg', birdDefId: defId, birdGrade: grade };
   }

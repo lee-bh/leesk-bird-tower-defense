@@ -77,10 +77,19 @@ export type AbilityEffect =
       amountByTag?: Partial<Record<AttackTypeTag, number>>;
       radius: number;
     }
-  | { kind: 'coinGenPerTick'; amount: number }
+  | { kind: 'coinGenPerTick'; amount: number; maxAmount?: number }
   | { kind: 'featherDropChance'; dropChance: number; amount: number }
   | { kind: 'curseDamageAmp'; amplifyPct: number; durationSec: number; target: TargetSelector }
-  | { kind: 'mindControlHijack'; durationSec: number; target: TargetSelector }
+  | {
+      kind: 'mindControlHijack';
+      durationSec: number;
+      /** Multiplier applied to the controlled monster's own damage-per-attack-tick while hijacked. */
+      controlledAtkBonusPct: number;
+      /** Incoming-damage amplification applied to the ex-controlled monster for a bit after control ends. */
+      weakenAfterAmp: number;
+      weakenAfterDurationSec: number;
+      target: TargetSelector;
+    }
   | { kind: 'onDeathExplode'; damage: DamageSpec; radius: number }
   | { kind: 'placeTempStructure'; structureId: string; durationSec: number; damage?: DamageSpec }
   | { kind: 'healNearbyAllies'; amount: number; radius: number }

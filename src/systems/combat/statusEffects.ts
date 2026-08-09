@@ -108,14 +108,19 @@ export function tickStatuses(
     if (m.currentHp <= 0) continue;
     const infStatus = m.statuses.find((s) => s.kind === 'infection');
     if (infStatus && infStatus.maxStacks !== undefined && (infStatus.stacks ?? 0) >= infStatus.maxStacks) {
+      // 'execute' and the AoE burst aren't mutually exclusive — Dove executes AND releases poison
+      // gas on the 3rd stack, so both fire whenever their respective conditions are present.
       if (infStatus.onMaxStack === 'execute') {
         result.executions.push(m);
-      } else if (infStatus.onMaxStack === 'burst' && infStatus.burstDamage) {
+      }
+      if (infStatus.burstDamage) {
         result.burstAoeCenters.push({ position: getMonsterPosition(path, m), damage: infStatus.burstDamage });
-        result.damageEvents.push({
-          monster: m,
-          amount: randRange(rng, infStatus.burstDamage.min, infStatus.burstDamage.max),
-        });
+        if (infStatus.onMaxStack !== 'execute') {
+          result.damageEvents.push({
+            monster: m,
+            amount: randRange(rng, infStatus.burstDamage.min, infStatus.burstDamage.max),
+          });
+        }
       }
       m.statuses = m.statuses.filter((s) => s !== infStatus);
     }

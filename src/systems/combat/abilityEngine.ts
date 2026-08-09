@@ -8,6 +8,7 @@ import { addStatus } from './statusEffects';
 import { randRange, chance, type RNG } from '../../utils/rng';
 import { distance } from '../../utils/math';
 import { BIRD_REGISTRY } from '../../data/birds';
+import { MONSTER_REGISTRY } from '../../data/monsters';
 import { spawnProjectile } from './projectile';
 import { nextId } from '../../utils/id';
 
@@ -73,10 +74,10 @@ export function computeEffectiveStats(
   bird: BirdRuntimeState,
   allBirds: BirdRuntimeState[]
 ): EffectiveStats {
-  const level = bird.level;
-  let atk = def.baseStats.atk + def.statsPerLevel.atk * (level - 1);
-  let atkSpeedPerSec = def.baseStats.atkSpeedPerSec + (def.statsPerLevel.atkSpeedPerSec ?? 0) * (level - 1);
-  let range = def.baseStats.range + (def.statsPerLevel.range ?? 0) * (level - 1);
+  const levelStats = def.levels[Math.min(bird.level, def.levels.length) - 1] ?? def.levels[0];
+  let atk = levelStats.atk;
+  let atkSpeedPerSec = levelStats.atkSpeedPerSec;
+  let range = levelStats.range;
   let critChance = 0.05;
   let critDamage = 1.5;
 
@@ -109,9 +110,29 @@ export function rollDamage(rng: RNG, spec: DamageSpec, atk: number): number {
   return base + scaling;
 }
 
+/**
+ * Bird ability data (`ability.base`, `stackDamage`, `damagePerTick`, ...) is authored as a flat
+ * min/max range at level 1. Without this, leveling up only moved the `atk` stat (used for aura/
+ * buff math) while the actual damage roll stayed frozen at its level-1 range — upgrades would
+ * cost coins and visibly do nothing. Scaling the flat range by (current atk / level-1 base atk)
+ * makes every damage-dealing ability grow with level, using the same ratio the UI preview uses
+ * so the upgrade panel's displayed numbers match what combat actually rolls.
+ */
+export function scaledDamageSpec(spec: DamageSpec, currentAtk: number, baseAtk: number): DamageSpec {
+  const ratio = baseAtk > 0 ? currentAtk / baseAtk : 1;
+  return { min: spec.min * ratio, max: spec.max * ratio, scalingPctOfAtk: spec.scalingPctOfAtk };
+}
+
 function applyCrit(dmg: number, stats: EffectiveStats, guaranteed: boolean, rng: RNG): number {
   if (guaranteed || chance(rng, stats.critChance)) return dmg * stats.critDamage;
   return dmg;
+}
+
+/** Design doc 11 회피형: a direct hit can whiff entirely unless the attacker has trueStrike. */
+function monsterEvades(target: MonsterInstance, trueStrike: boolean, rng: RNG): boolean {
+  if (trueStrike) return false;
+  const evasionChance = MONSTER_REGISTRY[target.defId]?.evasionChance ?? 0;
+  return evasionChance > 0 && chance(rng, evasionChance);
 }
 
 export interface DispatchContext {
@@ -137,6 +158,7 @@ function selectorCtx(ctx: DispatchContext) {
     primary: ctx.primary,
     birds: ctx.run.birds,
     selfBird: ctx.bird,
+    nowSec: ctx.now,
   };
 }
 
@@ -145,14 +167,18 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
     if (ability.kind !== 'damage') return;
     const targets = resolveTargetSelector(ability.target, selectorCtx(ctx));
     const guaranteed = !!hasAbility(ctx.def, 'guaranteedCrit');
+    const trueStrike = !!hasAbility(ctx.def, 'trueStrike');
+    const spec = scaledDamageSpec(ability.base, ctx.stats.atk, ctx.def.levels[0].atk);
     for (const t of targets) {
-      const dmg = applyCrit(rollDamage(ctx.rng, ability.base, ctx.stats.atk), ctx.stats, guaranteed, ctx.rng);
+      if (monsterEvades(t, trueStrike, ctx.rng)) continue;
+      const dmg = applyCrit(rollDamage(ctx.rng, spec, ctx.stats.atk), ctx.stats, guaranteed, ctx.rng);
       ctx.applyDamage(t, dmg);
     }
   },
   dot(ability, ctx) {
     if (ability.kind !== 'dot') return;
     const targets = resolveTargetSelector(ability.target, selectorCtx(ctx));
+    const scaled = scaledDamageSpec(ability.damagePerTick, ctx.stats.atk, ctx.def.levels[0].atk);
     for (const t of targets) {
       const status: StatusEffectInstance = {
         id: ability.id,
@@ -161,7 +187,7 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
         stacks: ability.stackable ? 1 : undefined,
         tickIntervalSec: ability.tickIntervalSec,
         tickAccumSec: 0,
-        damagePerTick: { min: ability.damagePerTick.min, max: ability.damagePerTick.max },
+        damagePerTick: { min: scaled.min, max: scaled.max },
       };
       addStatus(t, status);
     }
@@ -184,8 +210,10 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
     if (ability.kind !== 'pierceLine') return;
     const targets = resolveTargetSelector({ mode: 'lineThrough', maxTargets: ability.maxTargets }, selectorCtx(ctx));
     const guaranteed = !!hasAbility(ctx.def, 'guaranteedCrit');
+    const trueStrike = !!hasAbility(ctx.def, 'trueStrike');
     const falloff = ability.damageFalloffPct ?? 0;
     targets.forEach((t, i) => {
+      if (monsterEvades(t, trueStrike, ctx.rng)) return;
       const base: DamageSpec = { min: ctx.stats.atk * 0.8, max: ctx.stats.atk * 1.2 };
       const raw = rollDamage(ctx.rng, base, ctx.stats.atk) * Math.pow(1 - falloff, i);
       ctx.applyDamage(t, applyCrit(raw, ctx.stats, guaranteed, ctx.rng));
@@ -194,15 +222,17 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
   poisonStack(ability, ctx) {
     if (ability.kind !== 'poisonStack') return;
     const targets = resolveTargetSelector(ability.target, selectorCtx(ctx));
+    const stackSpec = scaledDamageSpec(ability.stackDamage, ctx.stats.atk, ctx.def.levels[0].atk);
+    const burstSpec = scaledDamageSpec(ability.burstOnMax, ctx.stats.atk, ctx.def.levels[0].atk);
     for (const t of targets) {
       const existing = t.statuses.find((s) => s.id === ability.id && s.kind === 'poisonStack');
       const nextStacks = Math.min((existing?.stacks ?? 0) + 1, ability.maxStacks);
       if (existing) existing.stacks = nextStacks;
       else t.statuses.push({ id: ability.id, kind: 'poisonStack', remainingSec: 9999, stacks: nextStacks });
-      const dmg = rollDamage(ctx.rng, ability.stackDamage, ctx.stats.atk);
+      const dmg = rollDamage(ctx.rng, stackSpec, ctx.stats.atk);
       ctx.applyDamage(t, dmg);
       if (nextStacks >= ability.maxStacks) {
-        ctx.applyDamage(t, rollDamage(ctx.rng, ability.burstOnMax, ctx.stats.atk));
+        ctx.applyDamage(t, rollDamage(ctx.rng, burstSpec, ctx.stats.atk));
         t.statuses = t.statuses.filter((s) => !(s.id === ability.id && s.kind === 'poisonStack'));
       }
     }
@@ -267,7 +297,8 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
   },
   coinGenPerTick(ability, ctx) {
     if (ability.kind !== 'coinGenPerTick') return;
-    ctx.addCoins(ability.amount);
+    const amount = ability.maxAmount ? randRange(ctx.rng, ability.amount, ability.maxAmount) : ability.amount;
+    ctx.addCoins(Math.round(amount));
   },
   featherDropChance(ability, ctx) {
     if (ability.kind !== 'featherDropChance') return;
@@ -286,6 +317,14 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
     for (const t of targets) {
       t.controlledUntil = ctx.now + ability.durationSec;
       t.controlledBy = ctx.bird.instanceId;
+      // Design doc 9-6: "조종 중인 적은 공격력이 강화된 상태로 싸운다" — while hijacked, the
+      // monster periodically damages another monster (see combatState.ts tick loop) using this
+      // boosted amount; "해제 후 잠시 약화" is applied as an incoming-damage debuff when control
+      // lapses (see combatState.ts's controlled-expiry check).
+      t.controlledDamage = ctx.stats.atk * (1 + ability.controlledAtkBonusPct);
+      t.controlledTickAccumSec = 0;
+      t.weakenAfterAmp = ability.weakenAfterAmp;
+      t.weakenAfterDurationSec = ability.weakenAfterDurationSec;
     }
   },
   onDeathExplode() {
@@ -298,7 +337,7 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
       structureId: ability.structureId,
       position: { ...ctx.bird.position },
       remainingSec: ability.durationSec,
-      damage: ability.damage,
+      damage: ability.damage ? scaledDamageSpec(ability.damage, ctx.stats.atk, ctx.def.levels[0].atk) : undefined,
       radius: ctx.stats.range,
       tickIntervalSec: 0.5,
       tickAccumSec: 0,
@@ -314,6 +353,8 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
   infectionSpread(ability, ctx) {
     if (ability.kind !== 'infectionSpread') return;
     const targets = resolveTargetSelector(ability.target, selectorCtx(ctx));
+    const stackSpec = scaledDamageSpec(ability.stackDamage, ctx.stats.atk, ctx.def.levels[0].atk);
+    const burstSpec = ability.burstDamage ? scaledDamageSpec(ability.burstDamage, ctx.stats.atk, ctx.def.levels[0].atk) : undefined;
     for (const t of targets) {
       const existing = t.statuses.find((s) => s.id === ability.id && s.kind === 'infection');
       const stacks = Math.min((existing?.stacks ?? 0) + 1, ability.maxStacks);
@@ -325,9 +366,9 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
         maxStacks: ability.maxStacks,
         spreadRadius: ability.spreadRadius,
         onMaxStack: ability.onMaxStack,
-        burstDamage: ability.burstDamage,
+        burstDamage: burstSpec,
       });
-      const dmg = rollDamage(ctx.rng, ability.stackDamage, ctx.stats.atk);
+      const dmg = rollDamage(ctx.rng, stackSpec, ctx.stats.atk);
       ctx.applyDamage(t, dmg);
     }
   },
@@ -348,7 +389,7 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
 
     if (ctx.bird.attackCount > 0 && ctx.bird.attackCount % ability.everyNthAttackBurst === 0) {
       const targetCount = maxed ? ability.capstone.targetsPerAttack : 1;
-      const targets = livingTargetableMonsters(ctx.run.monsters).slice(0, Math.max(targetCount, 1));
+      const targets = livingTargetableMonsters(ctx.run.monsters, ctx.now).slice(0, Math.max(targetCount, 1));
       for (const t of targets) {
         const dmg = t.currentHp * ability.burstDamagePctOfCurrentHp;
         ctx.applyDamage(t, dmg);
@@ -357,7 +398,7 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
   },
   captureMultiExecute(ability, ctx) {
     if (ability.kind !== 'captureMultiExecute') return;
-    const targets = livingTargetableMonsters(ctx.run.monsters)
+    const targets = livingTargetableMonsters(ctx.run.monsters, ctx.now)
       .sort((a, b) => a.currentHp - b.currentHp)
       .slice(0, ability.maxTargets);
     for (const t of targets) ctx.applyDamage(t, t.currentHp);
@@ -365,22 +406,21 @@ const HANDLERS: Record<string, (ability: BirdAbility, ctx: DispatchContext) => v
   },
   hazardZoneDot(ability, ctx) {
     if (ability.kind !== 'hazardZoneDot') return;
-    const center = ctx.primary ? ctx.primary.pathProgress : undefined;
     ctx.run.hazardZones.push({
       id: nextId('hazard'),
-      position: ctx.primary ? { ...ctx.bird.position } : { ...ctx.bird.position },
+      position: { ...ctx.bird.position },
       radius: ability.radius,
       remainingSec: ability.durationSec,
-      damagePerTick: ability.damagePerTick,
+      damagePerTick: scaledDamageSpec(ability.damagePerTick, ctx.stats.atk, ctx.def.levels[0].atk),
       tickIntervalSec: ability.tickIntervalSec,
       tickAccumSec: 0,
     });
-    void center;
   },
   globalPathBurn(ability, ctx) {
     if (ability.kind !== 'globalPathBurn') return;
-    for (const m of livingTargetableMonsters(ctx.run.monsters)) {
-      ctx.applyDamage(m, rollDamage(ctx.rng, ability.damagePerTick, ctx.stats.atk));
+    const spec = scaledDamageSpec(ability.damagePerTick, ctx.stats.atk, ctx.def.levels[0].atk);
+    for (const m of livingTargetableMonsters(ctx.run.monsters, ctx.now)) {
+      ctx.applyDamage(m, rollDamage(ctx.rng, spec, ctx.stats.atk));
     }
   },
   guaranteedCrit() {},
@@ -456,7 +496,9 @@ export function processBirdTick(
         path,
         bird.position,
         stats.range,
-        def.abilities.some((a) => a.kind === 'targetingOverride' && a.mode === 'closestToCastle')
+        def.abilities.some((a) => a.kind === 'targetingOverride' && a.mode === 'closestToCastle'),
+        nowSec,
+        def.abilities.some((a) => a.kind === 'trueStrike')
       );
       dispatchAbility(ability, {
         run,
@@ -476,7 +518,8 @@ export function processBirdTick(
   }
 
   const isDigesting = (bird.customState['digestUntil'] ?? 0) > nowSec;
-  if (isDigesting) return;
+  const isStunned = (bird.stunnedUntil ?? 0) > nowSec;
+  if (isDigesting || isStunned) return;
 
   const attackAbilities = def.abilities.filter((a) => a.trigger === 'onAttack');
   if (attackAbilities.length === 0) return;
@@ -486,7 +529,8 @@ export function processBirdTick(
 
   const needsTarget = attackAbilities.some((a) => attackNeedsTarget(a.kind));
   const closestOverride = def.abilities.some((a) => a.kind === 'targetingOverride' && a.mode === 'closestToCastle');
-  const primary = resolvePrimaryTarget(run.monsters, path, bird.position, stats.range, closestOverride);
+  const bypassStealth = def.abilities.some((a) => a.kind === 'trueStrike');
+  const primary = resolvePrimaryTarget(run.monsters, path, bird.position, stats.range, closestOverride, nowSec, bypassStealth);
 
   if (needsTarget && !primary) {
     bird.attackCooldownSec = 0;

@@ -1,41 +1,30 @@
-import type { AttackTypeTag, Grade } from '../../types/common';
-import type { BirdBaseStats } from '../../types/bird';
-import { GRADE_STAT_MULTIPLIER, DUPLICATES_FOR_NEXT_TIER } from '../balance';
+import type { Grade } from '../../types/common';
+import type { BirdLevelStats } from '../../types/bird';
+import type { DamageSpec } from '../../types/effect';
+import { DUPLICATES_FOR_NEXT_TIER } from '../balance';
 
-interface ArchetypeTemplate {
-  atk: number;
-  atkSpeedPerSec: number;
-  range: number;
-  deployCost: number;
+/** [공격력, 공격속도(초/회), 사거리, 강화비용(코인, Lv.1은 0)] rows straight from design doc 10-2~10-7. */
+export type LevelRow = [atk: number, atkSpeedSec: number, range: number, upgradeCostCoins: number];
+
+export function makeLevels(rows: LevelRow[]): BirdLevelStats[] {
+  return rows.map(([atk, atkSpeedSec, range, upgradeCostCoins]) => ({
+    atk,
+    atkSpeedPerSec: atkSpeedSec > 0 ? 1 / atkSpeedSec : 0,
+    range,
+    upgradeCostCoins,
+  }));
 }
 
-const ARCHETYPE_TEMPLATE: Record<AttackTypeTag, ArchetypeTemplate> = {
-  singleTarget: { atk: 9, atkSpeedPerSec: 1.1, range: 150, deployCost: 20 },
-  aoe: { atk: 6, atkSpeedPerSec: 0.7, range: 135, deployCost: 26 },
-  debuff: { atk: 5, atkSpeedPerSec: 0.9, range: 150, deployCost: 22 },
-  support: { atk: 2, atkSpeedPerSec: 0.6, range: 130, deployCost: 24 },
-  economy: { atk: 0, atkSpeedPerSec: 0, range: 0, deployCost: 26 },
-  hybrid: { atk: 7, atkSpeedPerSec: 0.85, range: 145, deployCost: 28 },
-};
-
-export function makeBaseStats(
-  attackType: AttackTypeTag,
-  grade: Grade,
-  overrides: Partial<BirdBaseStats> = {}
-): BirdBaseStats {
-  const t = ARCHETYPE_TEMPLATE[attackType];
-  const mult = GRADE_STAT_MULTIPLIER[grade];
-  return {
-    atk: Math.round(t.atk * mult * 10) / 10,
-    atkSpeedPerSec: t.atkSpeedPerSec,
-    range: Math.round(t.range * (1 + (mult - 1) * 0.15)),
-    deployCost: Math.round(t.deployCost * (1 + (mult - 1) * 0.5)),
-    ...overrides,
-  };
-}
-
-export function makeStatsPerLevel(base: BirdBaseStats): { atk: number; atkSpeedPerSec?: number; range?: number } {
-  return { atk: Math.round(base.atk * 0.12 * 10) / 10 };
+/**
+ * The combat engine scales `ability.base` by (current-level atk / level-1 atk) — see
+ * scaledDamageSpec in abilityEngine.ts — so a damage ability's `base` must itself be centered
+ * on the bird's OWN level-1 atk value for the roll to actually track the design doc's per-level
+ * 공격력 column. `atk1` is that bird's levels[0].atk; `fractionOfAtk` lets DoT ticks or secondary
+ * hits be authored as a fraction of the main hit instead of the full value.
+ */
+export function dmgSpec(atk1: number, fractionOfAtk = 1, variance = 0.15): DamageSpec {
+  const center = atk1 * fractionOfAtk;
+  return { min: Math.round(center * (1 - variance) * 100) / 100, max: Math.round(center * (1 + variance) * 100) / 100 };
 }
 
 export function duplicatesForNextTier(grade: Grade): number {

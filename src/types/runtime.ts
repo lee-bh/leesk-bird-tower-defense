@@ -4,6 +4,7 @@ import type { BirdRuntimeState } from './bird';
 import type { MonsterInstance } from './monster';
 import type { StageDefinition, WaveDefinition } from './stage';
 import type { RNG } from '../utils/rng';
+import type { DamageSpec } from './effect';
 
 export interface Projectile {
   id: string;
@@ -13,7 +14,15 @@ export interface Projectile {
   position: Vector2;
   speed: number;
   ability: BirdAbility;
-  attackSnapshot: { atk: number; critChance: number; critDamage: number; guaranteedCrit: boolean; trueStrike: boolean };
+  attackSnapshot: {
+    atk: number;
+    critChance: number;
+    critDamage: number;
+    guaranteedCrit: boolean;
+    trueStrike: boolean;
+    /** ability's DamageSpec/dot damagePerTick pre-scaled by (level atk / base atk) at spawn time. */
+    scaledSpec: DamageSpec;
+  };
 }
 
 export interface TempStructure {
@@ -65,6 +74,8 @@ export interface RunState {
   events: RunEvent[];
   speedMultiplier: 1 | 2;
   stars: 0 | 1 | 2 | 3;
+  /** Cap on simultaneously-deployed birds under free placement (design doc 2-1 추가 고려 요소). */
+  maxDeployed: number;
   /** Bonus feathers earned mid-battle (e.g. Miner Bird's featherDropChance), paid out at stage-clear. */
   customFeatherEarned?: number;
 }

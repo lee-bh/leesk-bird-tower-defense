@@ -1,5 +1,5 @@
 import type { BirdDefinition } from '../../types/bird';
-import { makeBaseStats, makeStatsPerLevel, duplicatesForNextTier } from './helpers';
+import { makeLevels, duplicatesForNextTier, dmgSpec } from './helpers';
 
 export const RARE_BIRDS: BirdDefinition[] = [
   {
@@ -10,15 +10,19 @@ export const RARE_BIRDS: BirdDefinition[] = [
     delivery: 'instant',
     icon: '🐦‍🔥',
     description: '불새의 상위 개념. 넓은 범위의 여러 적에게 동시에 화상(지속 피해)을 건다.',
-    baseStats: makeBaseStats('aoe', 'rare', { range: 150 }),
-    statsPerLevel: makeStatsPerLevel(makeBaseStats('aoe', 'rare')),
+    levels: makeLevels([
+      [4, 1.19, 3.0, 0],
+      [6, 1.02, 3.2, 160],
+      [8, 0.89, 3.4, 340],
+      [11, 0.77, 3.6, 640],
+    ]),
     abilities: [
-      { id: 'flamebird_blast', trigger: 'onAttack', kind: 'damage', base: { min: 6, max: 9 }, target: { mode: 'aoeRadius', radius: 75 } },
+      { id: 'flamebird_blast', trigger: 'onAttack', kind: 'damage', base: dmgSpec(4), target: { mode: 'aoeRadius', radius: 75 } },
       {
         id: 'flamebird_burn',
         trigger: 'onAttack',
         kind: 'dot',
-        damagePerTick: { min: 2, max: 3 },
+        damagePerTick: dmgSpec(4, 0.4),
         durationSec: 4,
         tickIntervalSec: 1,
         target: { mode: 'aoeRadius', radius: 75 },
@@ -34,16 +38,20 @@ export const RARE_BIRDS: BirdDefinition[] = [
     delivery: 'instant',
     icon: '🤢',
     description: '공격할 때마다 맹독 스택을 쌓으며(최대 3스택), 스택이 가득 차면 큰 폭발 피해를 준다.',
-    baseStats: makeBaseStats('debuff', 'rare'),
-    statsPerLevel: makeStatsPerLevel(makeBaseStats('debuff', 'rare')),
+    levels: makeLevels([
+      [5, 1.1, 3.2, 0],
+      [7, 0.98, 3.4, 180],
+      [10, 0.85, 3.6, 380],
+      [13, 0.77, 3.8, 700],
+    ]),
     abilities: [
       {
         id: 'poison_stack',
         trigger: 'onAttack',
         kind: 'poisonStack',
-        stackDamage: { min: 2, max: 3 },
+        stackDamage: dmgSpec(5, 0.14, 0.1),
         maxStacks: 3,
-        burstOnMax: { min: 18, max: 26 },
+        burstOnMax: dmgSpec(5, 1.2, 0.1),
         target: { mode: 'primary' },
       },
     ],
@@ -57,9 +65,13 @@ export const RARE_BIRDS: BirdDefinition[] = [
     delivery: 'instant',
     icon: '👨‍🌾',
     description: '직접 전투력은 낮지만, 배치되어 있는 동안 매 초마다 소량의 코인을 자동으로 획득한다.',
-    baseStats: makeBaseStats('economy', 'rare', { deployCost: 30 }),
-    statsPerLevel: { atk: 0 },
-    abilities: [{ id: 'farmer_income', trigger: 'periodic', intervalSec: 1, kind: 'coinGenPerTick', amount: 3 }],
+    levels: makeLevels([
+      [0, 1.27, 2.5, 0],
+      [0, 1.19, 2.7, 140],
+      [0, 1.1, 2.9, 300],
+      [0, 1.02, 3.1, 560],
+    ]),
+    abilities: [{ id: 'farmer_income', trigger: 'periodic', intervalSec: 1, kind: 'coinGenPerTick', amount: 1 }],
     duplicatesForNextTier: duplicatesForNextTier('rare'),
   },
   {
@@ -70,10 +82,14 @@ export const RARE_BIRDS: BirdDefinition[] = [
     delivery: 'instant',
     icon: '🪄',
     description: '주기적으로 작은 병아리를 소환해 잠시 함께 싸우게 한다.',
-    baseStats: makeBaseStats('support', 'rare'),
-    statsPerLevel: { atk: 0 },
+    levels: makeLevels([
+      [1, 1.7, 2.8, 0],
+      [1.5, 1.53, 3.0, 170],
+      [2, 1.36, 3.2, 360],
+      [3, 1.19, 3.4, 660],
+    ]),
     abilities: [
-      { id: 'summon_chick', trigger: 'periodic', intervalSec: 8, kind: 'summonTempAlly', allyId: 'chick', durationSec: 6, count: 1 },
+      { id: 'summon_chick', trigger: 'periodic', intervalSec: 5, kind: 'summonTempAlly', allyId: 'chick', durationSec: 6, count: 1 },
     ],
     duplicatesForNextTier: duplicatesForNextTier('rare'),
   },
@@ -86,9 +102,13 @@ export const RARE_BIRDS: BirdDefinition[] = [
     projectileSpeed: 500,
     icon: '💂',
     description: '기관총으로 중거리에서 빠르게 연속 사격한다.',
-    baseStats: makeBaseStats('singleTarget', 'rare', { atkSpeedPerSec: 1.8, range: 160 }),
-    statsPerLevel: makeStatsPerLevel(makeBaseStats('singleTarget', 'rare')),
-    abilities: [{ id: 'soldier_burst', trigger: 'onAttack', kind: 'damage', base: { min: 4, max: 6 }, target: { mode: 'primary' } }],
+    levels: makeLevels([
+      [3, 0.26, 4.0, 0],
+      [5, 0.21, 4.2, 160],
+      [7, 0.17, 4.4, 340],
+      [9, 0.13, 4.6, 640],
+    ]),
+    abilities: [{ id: 'soldier_burst', trigger: 'onAttack', kind: 'damage', base: dmgSpec(3), target: { mode: 'primary' } }],
     duplicatesForNextTier: duplicatesForNextTier('rare'),
   },
   {
@@ -99,11 +119,13 @@ export const RARE_BIRDS: BirdDefinition[] = [
     delivery: 'instant',
     icon: '🦅',
     description: '성(城)과 가까운 위치에 배치될수록 추가 피해를 준다.',
-    baseStats: makeBaseStats('singleTarget', 'rare'),
-    statsPerLevel: makeStatsPerLevel(makeBaseStats('singleTarget', 'rare')),
-    abilities: [
-      { id: 'brave_strike', trigger: 'onAttack', kind: 'costScaledByDistanceToCastle', damageBonusPctPerTile: 0.03 },
-    ],
+    levels: makeLevels([
+      [5, 1.02, 2.5, 0],
+      [7, 0.89, 2.7, 170],
+      [10, 0.77, 2.9, 360],
+      [13, 0.68, 3.1, 660],
+    ]),
+    abilities: [{ id: 'brave_strike', trigger: 'onAttack', kind: 'costScaledByDistanceToCastle', damageBonusPctPerTile: 0.03 }],
     duplicatesForNextTier: duplicatesForNextTier('rare'),
   },
   {
@@ -114,8 +136,12 @@ export const RARE_BIRDS: BirdDefinition[] = [
     delivery: 'instant',
     icon: '🦜',
     description: '공격할 때마다 피해량과 부가 효과가 무작위로 결정되는 와일드카드 유닛.',
-    baseStats: makeBaseStats('hybrid', 'rare'),
-    statsPerLevel: makeStatsPerLevel(makeBaseStats('hybrid', 'rare')),
+    levels: makeLevels([
+      [4.5, 1.1, 3.0, 0],
+      [6, 0.98, 3.2, 180],
+      [8.5, 0.85, 3.4, 380],
+      [11, 0.77, 3.6, 700],
+    ]),
     abilities: [
       {
         id: 'weird_roll',
@@ -129,14 +155,14 @@ export const RARE_BIRDS: BirdDefinition[] = [
               id: 'weird_burn',
               trigger: 'onAttack',
               kind: 'dot',
-              damagePerTick: { min: 2, max: 4 },
+              damagePerTick: dmgSpec(4.5, 0.3),
               durationSec: 3,
               tickIntervalSec: 1,
               target: { mode: 'primary' },
             },
           },
           { weight: 1, effect: { id: 'weird_stun', trigger: 'onAttack', kind: 'stunOrRoot', mode: 'stun', durationSec: 0.8, target: { mode: 'primary' } } },
-          { weight: 1, effect: { id: 'weird_dmg', trigger: 'onAttack', kind: 'damage', base: { min: 2, max: 20 }, target: { mode: 'primary' } } },
+          { weight: 1, effect: { id: 'weird_dmg', trigger: 'onAttack', kind: 'damage', base: dmgSpec(4.5, 1.5, 0.4), target: { mode: 'primary' } } },
         ],
       },
     ],

@@ -2,16 +2,13 @@ import type { RunState, WaveRuntime } from '../../types/runtime';
 import type { StageDefinition, WaveDefinition } from '../../types/stage';
 import type { MonsterInstance } from '../../types/monster';
 import { MONSTER_REGISTRY } from '../../data/monsters';
-import { MONSTER_BASE_HP, MONSTER_STAGE_HP_GROWTH, MONSTER_WAVE_HP_GROWTH, MONSTER_BOSS_HP_MULTIPLIER } from '../../data/balance';
 import { nextId } from '../../utils/id';
 
-export function computeMonsterHp(stageIndex: number, waveIndex: number, isBoss: boolean, speciesMultiplier: number): number {
-  const hp =
-    MONSTER_BASE_HP *
-    speciesMultiplier *
-    Math.pow(MONSTER_STAGE_HP_GROWTH, stageIndex) *
-    Math.pow(MONSTER_WAVE_HP_GROWTH, waveIndex);
-  return Math.round(isBoss ? hp * MONSTER_BOSS_HP_MULTIPLIER : hp);
+/** Design doc 12-5-1 stats are used as-is (no per-wave multiplicative growth) — the difficulty
+ * curve across chapter 1's 25 waves comes from which monster types appear when (12-5-2), not from
+ * inflating the same type's HP wave over wave. */
+export function computeMonsterHp(monsterDef: { baseHp: number }): number {
+  return Math.round(monsterDef.baseHp);
 }
 
 export function buildWaveRuntime(wave: WaveDefinition, startedAt: number): WaveRuntime {
@@ -44,7 +41,7 @@ export function updateWaveSpawning(run: RunState, stage: StageDefinition, dt: nu
       const monsterDef = MONSTER_REGISTRY[entry.defId];
       if (!monsterDef) continue;
       const isBoss = !!monsterDef.isBoss;
-      const hp = computeMonsterHp(stage.index, wr.index, isBoss, monsterDef.baseHp);
+      const hp = computeMonsterHp(monsterDef);
       const instance: MonsterInstance = {
         instanceId: nextId('mob'),
         defId: entry.defId,

@@ -10,6 +10,8 @@ const TARGET_MUTATIONS: { id: SeedMutationId; name: string }[] = [
   { id: 'cooked', name: '요리된' },
   { id: 'charged', name: '충전된' },
   { id: 'sticky', name: '끈적한' },
+  // 불안정한(Unstable)은 자연 발생하지 않고 비료로만 얻을 수 있다 (design doc 5-2-1-2).
+  { id: 'unstable', name: '불안정한' },
 ];
 
 const TIERS: { tier: 'basic' | 'advanced' | 'master'; label: string; featherCost: number; materialAmount: number }[] = [

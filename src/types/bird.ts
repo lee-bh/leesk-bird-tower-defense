@@ -1,12 +1,13 @@
 import type { AttackTypeTag, Grade } from './common';
 import type { BirdAbility } from './effect';
 
-export interface BirdBaseStats {
+/** Exact hand-authored stats for one level (design doc section 10: 10-2~10-7 tables). */
+export interface BirdLevelStats {
   atk: number;
-  atkSpeedPerSec: number; // attacks per second
-  range: number; // world units
-  hp?: number; // only relevant for birds that can take damage (not in v1 combat, reserved)
-  deployCost: number; // in-run coins
+  atkSpeedPerSec: number; // derived as 1 / "공격속도(초/회)"
+  range: number;
+  /** Coin cost to reach THIS level from the previous one (0 for level 1, the deploy-time level). */
+  upgradeCostCoins: number;
 }
 
 export interface BirdDefinition {
@@ -18,8 +19,8 @@ export interface BirdDefinition {
   projectileSpeed?: number;
   icon: string; // emoji placeholder art
   description: string;
-  baseStats: BirdBaseStats;
-  statsPerLevel: { atk: number; atkSpeedPerSec?: number; range?: number };
+  /** index 0 = level 1. Length = this grade's max level (design doc 10-1: 3/3/4/4/5/5). */
+  levels: BirdLevelStats[];
   abilities: BirdAbility[];
   duplicatesForNextTier?: number;
   /** Internal-only definitions (e.g. summoned chicks) excluded from gacha pools / codex / shop. */
@@ -73,4 +74,6 @@ export interface BirdRuntimeState {
   customState: Record<string, number>; // arbitrary bespoke bookkeeping (digestUntil, chargeStacks, etc.)
   attackCount: number;
   buff?: PermanentBuff;
+  /** Set by boss patterns (e.g. 큐빅's 큐빅 폭발/큐빅 각성) to disable attacks for a while. */
+  stunnedUntil?: number;
 }

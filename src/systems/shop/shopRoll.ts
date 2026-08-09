@@ -4,7 +4,7 @@ import type { Grade } from '../../types/common';
 import { GRADES } from '../../types/common';
 import type { RNG } from '../../utils/rng';
 import { rollWeighted, chance, pickUniform } from '../../utils/rng';
-import { SHOP_SLOT_GRADE_WEIGHTS, EGG_FEATHER_PRICE, SEED_BOX_FEATHER_PRICE } from '../../data/balance';
+import { SHOP_SLOT_GRADE_WEIGHTS, EGG_FEATHER_PRICE, SEED_BOX_FEATHER_PRICE, SHOP_SPECIFIC_SEED_CHANCE } from '../../data/balance';
 import { CROPS } from '../../data/seeds';
 import { nextId } from '../../utils/id';
 import { todayKey } from '../../utils/time';
@@ -20,7 +20,7 @@ function rollEggSlot(rng: RNG): ShopSlot {
 }
 
 function rollSeedSlot(rng: RNG): ShopSlot {
-  if (chance(rng, 0.5)) {
+  if (chance(rng, SHOP_SPECIFIC_SEED_CHANCE)) {
     const crop = pickUniform(rng, CROPS);
     return {
       id: nextId('shopslot'),

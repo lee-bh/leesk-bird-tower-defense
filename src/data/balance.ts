@@ -1,22 +1,23 @@
 import type { Grade, GradeProbabilityTable } from '../types/common';
 
-/** Multiplier applied to archetype base stats per bird grade. */
-export const GRADE_STAT_MULTIPLIER: Record<Grade, number> = {
-  common: 1,
-  uncommon: 1.3,
-  rare: 1.7,
-  epic: 2.2,
-  legendary: 3,
-  mythic: 4,
+/** Design doc 10-1-2: flat deploy cost by grade — same cost regardless of which bird of that grade. */
+export const GRADE_DEPLOY_COST_COINS: Record<Grade, number> = {
+  common: 15,
+  uncommon: 30,
+  rare: 60,
+  epic: 120,
+  legendary: 250,
+  mythic: 500,
 };
 
-export const GRADE_DEPLOY_COST_MULTIPLIER: Record<Grade, number> = {
-  common: 1,
-  uncommon: 1.6,
-  rare: 2.4,
-  epic: 3.6,
-  legendary: 5.2,
-  mythic: 7.5,
+/** Design doc 10-1: max in-run level by grade. */
+export const MAX_LEVEL_BY_GRADE: Record<Grade, number> = {
+  common: 3,
+  uncommon: 3,
+  rare: 4,
+  epic: 4,
+  legendary: 5,
+  mythic: 5,
 };
 
 /** Egg-tier -> resulting bird-grade probability table (design doc section 8). */
@@ -29,23 +30,8 @@ export const EGG_PROBABILITY_TABLE: GradeProbabilityTable = {
   mythic: { rare: 0.05, epic: 0.20, legendary: 0.40, mythic: 0.35 },
 };
 
-/** Seed-box grade -> resulting crop-grade probability table (identical structure, doc section 8-2). */
+/** Seed-box grade -> resulting crop-grade probability table (identical structure, doc section 8-1). */
 export const SEED_BOX_PROBABILITY_TABLE: GradeProbabilityTable = EGG_PROBABILITY_TABLE;
-
-export interface PityRule {
-  guaranteeGrade: Grade | null;
-  withinPulls: number | null;
-}
-
-/** Egg tier -> pity/guarantee rule (design doc section 8-1). Counter accumulates independently per egg tier. */
-export const EGG_PITY_RULES: Record<Grade, PityRule> = {
-  common: { guaranteeGrade: null, withinPulls: null },
-  uncommon: { guaranteeGrade: 'rare', withinPulls: 20 },
-  rare: { guaranteeGrade: 'epic', withinPulls: 15 },
-  epic: { guaranteeGrade: 'legendary', withinPulls: 10 },
-  legendary: { guaranteeGrade: 'mythic', withinPulls: 10 },
-  mythic: { guaranteeGrade: 'mythic', withinPulls: 5 },
-};
 
 export const GRADE_RANK: Record<Grade, number> = {
   common: 0,
@@ -56,33 +42,39 @@ export const GRADE_RANK: Record<Grade, number> = {
   mythic: 5,
 };
 
+/** Egg prices in feathers (design doc 3-2-1). */
 export const EGG_FEATHER_PRICE: Record<Grade, number> = {
   common: 50,
-  uncommon: 150,
-  rare: 400,
-  epic: 1000,
-  legendary: 2500,
-  mythic: 6000,
+  uncommon: 200,
+  rare: 800,
+  epic: 3000,
+  legendary: 15000,
+  mythic: 100000,
 };
 
+/** No explicit seed-box price table in the design doc; priced at ~60% of the same-grade egg,
+ * consistent with 3-2-1's note that crop prices track egg prices as the pricing baseline. */
 export const SEED_BOX_FEATHER_PRICE: Record<Grade, number> = {
   common: 30,
-  uncommon: 90,
-  rare: 240,
-  epic: 600,
-  legendary: 1500,
-  mythic: 3600,
+  uncommon: 120,
+  rare: 480,
+  epic: 1800,
+  legendary: 9000,
+  mythic: 60000,
 };
 
-/** Weighting for "which grade of egg/seed-box appears in a shop slot" (design doc 6-1: common-high ~ mythic-low). */
+/** Shop egg-slot grade appearance probability (design doc 6-2); seed-box slots reuse the same table (6-3). */
 export const SHOP_SLOT_GRADE_WEIGHTS: Record<Grade, number> = {
-  common: 70,
-  uncommon: 22,
-  rare: 6,
-  epic: 1.5,
-  legendary: 0.4,
-  mythic: 0.1,
+  common: 55,
+  uncommon: 27,
+  rare: 12,
+  epic: 4.5,
+  legendary: 1.2,
+  mythic: 0.3,
 };
+
+/** Probability a seed slot resolves to a specific confirmed crop vs a random-grade seed box (design doc 6-3). */
+export const SHOP_SPECIFIC_SEED_CHANCE = 0.55;
 
 export const REROLL_GEM_COST_BY_ATTEMPT = [0, 10, 20, 40, 80];
 export const MAX_DAILY_REROLLS = 5;
@@ -96,23 +88,20 @@ export const FERTILIZER_TIER_SUCCESS: Record<'basic' | 'advanced' | 'master', nu
 export const CASTLE_BASE_HP = 150;
 export const CASTLE_HP_GROWTH_PER_STAGE = 1.25;
 
-export const MONSTER_BASE_HP = 20;
-export const MONSTER_STAGE_HP_GROWTH = 1.3;
-export const MONSTER_WAVE_HP_GROWTH = 1.12;
-export const MONSTER_BOSS_HP_MULTIPLIER = 8;
-
-export const BASE_PLACEMENT_SLOTS = 4;
-export const PLACEMENT_SLOTS_PER_LEVEL = 1;
+/** Design doc 2-1/추가 고려 요소: free placement anywhere off the path, capped by total deployed count. */
+export const BASE_MAX_DEPLOYED = 4;
+export const MAX_DEPLOYED_PER_LEVEL = 1;
+/** Minimum clearance from the path centerline a placement must keep (world units). */
+export const MIN_PATH_CLEARANCE = 34;
+/** Minimum distance between two placed birds' centers (world units) — prevents overlap. */
+export const MIN_BIRD_SPACING = 42;
 
 export const RUN_STARTING_COINS_BASE = 50;
 export const RUN_STARTING_COINS_PER_STAGE = 10;
 export const WAVE_BONUS_COINS_PER_WAVE_INDEX = 20;
 
-export const UPGRADE_COST_BASE = 15;
-export const UPGRADE_COST_GROWTH = 1.5;
-
 export const UNSTABLE_ENHANCE_STEP_MULTIPLIER = 5;
-export const UNSTABLE_DESTROY_CHANCE = 0.03;
+export const UNSTABLE_DESTROY_CHANCE = 0.15;
 export const STICKY_BASE_MULTIPLIER = 1;
 export const STICKY_PER_NEIGHBOR = 0.1;
 

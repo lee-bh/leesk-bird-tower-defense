@@ -1,11 +1,6 @@
-import type { Grade } from './common';
 import type { OwnedBird } from './bird';
-import type { FarmPlotState, SeedStack, HarvestedCropStack, FertilizerStack, FeedItemStack } from './farm';
+import type { FarmPlotState, SeedStack, HarvestedCropStack, FertilizerStack, FeedItemStack, FarmWeatherState } from './farm';
 import type { ShopState } from './shop';
-
-export interface PityState {
-  counter: number;
-}
 
 export interface StageProgress {
   unlocked: boolean;
@@ -26,7 +21,6 @@ export interface SaveGameV1 {
   currencies: { feathers: number; gems: number };
   materials: Record<string, number>;
   ownedBirds: Record<string, OwnedBird>;
-  pity: Record<Grade, PityState>;
   shop: ShopState;
   farm: {
     plots: FarmPlotState[];
@@ -34,6 +28,7 @@ export interface SaveGameV1 {
     cropInventory: HarvestedCropStack[];
     fertilizerInventory: FertilizerStack[];
     feedInventory: FeedItemStack[];
+    weather: FarmWeatherState;
   };
   stages: Record<string, StageProgress>;
   player: { level: number; xp: number; placementSlotBonus: number };

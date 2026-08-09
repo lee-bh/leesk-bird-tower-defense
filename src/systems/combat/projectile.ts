@@ -6,7 +6,7 @@ import type { PrecomputedPath } from './pathing';
 import { getMonsterPosition } from './targeting';
 import { distance } from '../../utils/math';
 import { nextId } from '../../utils/id';
-import { rollDamage, type EffectiveStats } from './abilityEngine';
+import { rollDamage, scaledDamageSpec, type EffectiveStats } from './abilityEngine';
 import { addStatus } from './statusEffects';
 import type { RNG } from '../../utils/rng';
 import { chance } from '../../utils/rng';
@@ -21,6 +21,7 @@ export function spawnProjectile(
 ) {
   const guaranteedCrit = def.abilities.some((a) => a.kind === 'guaranteedCrit');
   const trueStrike = def.abilities.some((a) => a.kind === 'trueStrike');
+  const rawSpec = ability.kind === 'damage' ? ability.base : ability.kind === 'dot' ? ability.damagePerTick : { min: 0, max: 0 };
   const proj: Projectile = {
     id: nextId('proj'),
     sourceInstanceId: bird.instanceId,
@@ -34,6 +35,7 @@ export function spawnProjectile(
       critDamage: stats.critDamage,
       guaranteedCrit,
       trueStrike,
+      scaledSpec: scaledDamageSpec(rawSpec, stats.atk, def.levels[0].atk),
     },
   };
   run.projectiles.push(proj);
@@ -79,7 +81,7 @@ function resolveProjectileHit(
 ) {
   const snap = p.attackSnapshot;
   if (p.ability.kind === 'damage') {
-    let dmg = rollDamage(rng, p.ability.base, snap.atk);
+    let dmg = rollDamage(rng, snap.scaledSpec, snap.atk);
     if (snap.guaranteedCrit || chance(rng, snap.critChance)) dmg *= snap.critDamage;
     applyDamage(target, dmg);
   } else if (p.ability.kind === 'dot') {
@@ -90,7 +92,7 @@ function resolveProjectileHit(
       stacks: p.ability.stackable ? 1 : undefined,
       tickIntervalSec: p.ability.tickIntervalSec,
       tickAccumSec: 0,
-      damagePerTick: { min: p.ability.damagePerTick.min, max: p.ability.damagePerTick.max },
+      damagePerTick: { min: snap.scaledSpec.min, max: snap.scaledSpec.max },
     });
   }
 }

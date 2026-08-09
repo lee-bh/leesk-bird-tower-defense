@@ -103,6 +103,11 @@ button.danger {
   border-bottom: 1px solid var(--color-border);
   gap: 12px;
   flex-wrap: wrap;
+  /* .screen is position:absolute; inset:0, which starts at the same y=0 as this bar and
+     paints after it in DOM order — without lifting the topbar onto its own stacking
+     context, the active screen's invisible box sits on top and swallows nav clicks. */
+  position: relative;
+  z-index: 2;
 }
 
 .currency-bar {
@@ -257,6 +262,16 @@ button.danger {
   justify-content: space-between;
   align-items: flex-end;
   gap: 8px;
+  /* This container's own box can grow taller than its visible children (flex align-items:
+     flex-end leaves empty space above shorter siblings) and, being painted after
+     .upgrade-row, would otherwise silently steal clicks meant for the upgrade cards
+     sitting above it. Let clicks pass through the empty box; re-enable on the actual
+     interactive children below. */
+  pointer-events: none;
+}
+
+.hud-bottom > * {
+  pointer-events: auto;
 }
 
 .deploy-tray {
@@ -298,6 +313,30 @@ button.danger {
   border-radius: 999px;
   padding: 0 4px;
   font-size: 10px;
+}
+
+.upgrade-row {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 78px;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.upgrade-card {
+  flex: 0 0 auto;
+  min-width: 190px;
+  background: rgba(15, 18, 24, 0.9);
+  font-size: 12px;
+}
+
+.upgrade-card .tag {
+  display: block;
+  margin-top: 2px;
+  white-space: nowrap;
 }
 
 .battle-controls {
@@ -348,19 +387,27 @@ button.danger {
   padding: 1px 5px;
 }
 
-.placement-slot {
+/** Free-placement cursor indicator (design doc 2-1): follows the mouse while a bird is selected,
+ * colored green/red depending on whether the hovered spot clears the path and other birds. */
+#placement-preview {
   position: absolute;
-  width: 46px;
-  height: 46px;
+  display: none;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
-  border: 2px dashed rgba(255,255,255,0.35);
+  border: 2px dashed rgba(255, 255, 255, 0.5);
   transform: translate(-50%, -50%);
-  cursor: pointer;
+  pointer-events: none;
 }
 
-.placement-slot:hover {
-  border-color: var(--color-accent);
-  background: rgba(95, 176, 255, 0.15);
+#placement-preview.valid {
+  border-color: var(--color-ok);
+  background: rgba(79, 214, 122, 0.18);
+}
+
+#placement-preview.invalid {
+  border-color: var(--color-danger);
+  background: rgba(255, 95, 109, 0.18);
 }
 
 .toast-stack {

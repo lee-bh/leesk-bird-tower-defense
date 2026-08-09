@@ -5,6 +5,7 @@ import { SEED_MUTATION_REGISTRY, NATURAL_MUTATION_REGISTRY } from '../../data/mu
 import { UNSTABLE_DESTROY_CHANCE, UNSTABLE_ENHANCE_STEP_MULTIPLIER } from '../../data/balance';
 import { computeStickyClusterSize } from './seedMutation';
 import { rollNaturalMutation } from './naturalMutation';
+import { ensureWeatherFreshNow, rollWeatherMutation } from './weather';
 import type { RNG } from '../../utils/rng';
 import { randRange, chance } from '../../utils/rng';
 import { nextId } from '../../utils/id';
@@ -36,10 +37,16 @@ export function plantSeed(save: SaveGameV1, plotId: string, seedStackId: string,
   return true;
 }
 
-function computeSeedMultiplier(mutation: MutationInstance | undefined, allPlots: FarmPlotState[], plotId: string, rng: RNG): number {
-  if (!mutation?.seedMutationId) return 1;
+/** Returns undefined when no seed mutation is present at all (matters for the additive-sum rule in ③). */
+function computeSeedMultiplier(
+  mutation: MutationInstance | undefined,
+  allPlots: FarmPlotState[],
+  plotId: string,
+  rng: RNG
+): number | undefined {
+  if (!mutation?.seedMutationId) return undefined;
   const def = SEED_MUTATION_REGISTRY[mutation.seedMutationId];
-  if (!def) return 1;
+  if (!def) return undefined;
   if (def.multiplier !== undefined) return def.multiplier;
   if (def.special === 'random') {
     mutation.randomRolledMultiplier = randRange(rng, 1, 99);
@@ -53,7 +60,16 @@ function computeSeedMultiplier(mutation: MutationInstance | undefined, allPlots:
   if (def.special === 'unstable') {
     return mutation.unstableMultiplier ?? 1;
   }
-  return 1;
+  return undefined;
+}
+
+function weatherMultiplier(mutationId: MutationInstance['weatherMutationId'], randomRolled: number | undefined): number | undefined {
+  if (!mutationId) return undefined;
+  const def = SEED_MUTATION_REGISTRY[mutationId];
+  if (!def) return undefined;
+  if (def.multiplier !== undefined) return def.multiplier;
+  if (def.special === 'random') return randomRolled;
+  return undefined;
 }
 
 export interface HarvestResult {
@@ -61,23 +77,44 @@ export interface HarvestResult {
   count: number;
   mutation?: MutationInstance;
   valueMultiplier: number;
+  baseSellValue: number;
   naturalMutationId?: string;
 }
 
+/**
+ * Design doc 5-2 ③: seed mutation and weather mutation add together (합연산); natural mutation
+ * multiplies that sum (곱연산). If neither seed nor weather mutation is present, the additive
+ * base defaults to x1 so natural-only harvests still work.
+ */
 export function harvestPlot(save: SaveGameV1, plotId: string, nowMs: number, rng: RNG): HarvestResult | null {
   const plot = save.farm.plots.find((p) => p.id === plotId);
   if (!plot || !isPlotReady(plot, nowMs) || !plot.cropDefId) return null;
+  const cropDef = CROP_REGISTRY[plot.cropDefId];
+  if (!cropDef) return null;
+
+  ensureWeatherFreshNow(save, nowMs, rng);
+  const weatherRoll = rollWeatherMutation(save.farm.weather.current, rng);
 
   const seedMult = computeSeedMultiplier(plot.seedMutation, save.farm.plots, plotId, rng);
-  const naturalId = rollNaturalMutation(rng);
-  const naturalMult = naturalId ? NATURAL_MUTATION_REGISTRY[naturalId].multiplier : 1;
-  const valueMultiplier = seedMult * naturalMult;
+  const weatherMult = weatherMultiplier(weatherRoll.mutationId, weatherRoll.randomRolledMultiplier);
+  const additiveParts = [seedMult, weatherMult].filter((v): v is number => v !== undefined);
+  const additiveBase = additiveParts.length > 0 ? additiveParts.reduce((a, b) => a + b, 0) : 1;
 
-  const mutation: MutationInstance | undefined = plot.seedMutation
-    ? { ...plot.seedMutation, naturalMutationId: naturalId }
-    : naturalId
-      ? { naturalMutationId: naturalId }
-      : undefined;
+  const naturalId = rollNaturalMutation(rng, weatherRoll.auroraBoost);
+  const naturalMult = naturalId ? NATURAL_MUTATION_REGISTRY[naturalId].multiplier : 1;
+  const valueMultiplier = additiveBase * naturalMult;
+
+  const baseSellValue = Math.round(randRange(rng, cropDef.minSellPrice, cropDef.maxSellPrice));
+
+  const hasAnyMutation = !!plot.seedMutation?.seedMutationId || !!weatherRoll.mutationId || !!naturalId;
+  const mutation: MutationInstance | undefined = hasAnyMutation
+    ? {
+        ...plot.seedMutation,
+        weatherMutationId: weatherRoll.mutationId,
+        weatherRandomRolledMultiplier: weatherRoll.randomRolledMultiplier,
+        naturalMutationId: naturalId,
+      }
+    : undefined;
 
   const cropDefId = plot.cropDefId;
   save.farm.cropInventory.push({
@@ -86,13 +123,19 @@ export function harvestPlot(save: SaveGameV1, plotId: string, nowMs: number, rng
     count: 1,
     mutation,
     valueMultiplier,
+    baseSellValue,
   });
 
-  plot.cropDefId = undefined;
-  plot.plantedAt = undefined;
-  plot.seedMutation = undefined;
+  if (cropDef.harvestType === 'single') {
+    plot.cropDefId = undefined;
+    plot.plantedAt = undefined;
+    plot.seedMutation = undefined;
+  } else {
+    // Repeatable crop: same seed keeps growing in place, seed mutation carries over unchanged.
+    plot.plantedAt = nowMs;
+  }
 
-  return { cropDefId, count: 1, mutation, valueMultiplier, naturalMutationId: naturalId };
+  return { cropDefId, count: 1, mutation, valueMultiplier, baseSellValue, naturalMutationId: naturalId };
 }
 
 export function addSeedToInventory(save: SaveGameV1, cropDefId: string, mutation: MutationInstance | undefined) {
@@ -113,8 +156,20 @@ export function enhanceUnstableCropStack(save: SaveGameV1, cropStackId: string, 
   }
 
   stack.mutation!.unstableMultiplier = (stack.mutation!.unstableMultiplier ?? 1) + UNSTABLE_ENHANCE_STEP_MULTIPLIER;
+  const weatherMult = weatherMultiplier(stack.mutation!.weatherMutationId, stack.mutation!.weatherRandomRolledMultiplier) ?? 0;
   const naturalId = stack.mutation!.naturalMutationId;
   const naturalMult = naturalId ? NATURAL_MUTATION_REGISTRY[naturalId].multiplier : 1;
-  stack.valueMultiplier = stack.mutation!.unstableMultiplier * naturalMult;
+  stack.valueMultiplier = (stack.mutation!.unstableMultiplier + weatherMult) * naturalMult;
   return 'success';
+}
+
+/** Sell a harvested crop stack for feathers (design doc 5-1-2 price tables). */
+export function sellCropStack(save: SaveGameV1, cropStackId: string, amount = 1): number {
+  const stack = save.farm.cropInventory.find((c) => c.id === cropStackId);
+  if (!stack || stack.count < amount) return 0;
+  const total = Math.round(stack.baseSellValue * stack.valueMultiplier) * amount;
+  stack.count -= amount;
+  if (stack.count <= 0) save.farm.cropInventory = save.farm.cropInventory.filter((c) => c.id !== stack.id);
+  save.currencies.feathers += total;
+  return total;
 }
